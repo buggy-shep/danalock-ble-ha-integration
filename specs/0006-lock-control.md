@@ -45,7 +45,9 @@ for the rest of its scope. The selects (spec 0004 R5) remain no-ops.
   certificate is still enforced by the library. The MITM risk this creates
   (an attacker who can present a certificate for the correct serial and
   position themselves between Home Assistant and the lock may steal the
-  login token) is documented in this spec and the README.
+  login token) is documented in this spec and the README. Amended by spec 0027:
+  with a configured CA certificate the session runs with that trust anchor and
+  `insecure=False`.
 - R4 (MUST) Optimistic state: while a command runs the entity reports
   `is_locking`/`is_unlocking` (state `locking`/`unlocking`); on success the
   entity sets a pending state (`pending_locked`) on the shared device state

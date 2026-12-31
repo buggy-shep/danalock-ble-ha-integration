@@ -220,7 +220,7 @@ def install_blocking_control(
     stubs: dict[str, BlockingCalibrationControl] = {}
 
     def factory(
-        _hass: HomeAssistant, serial: str, *_args: object
+        _hass: HomeAssistant, serial: str, *_args: object, **_kwargs: object
     ) -> BlockingCalibrationControl:
         stub = BlockingCalibrationControl(serial)
         stubs[serial] = stub

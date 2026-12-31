@@ -1,5 +1,5 @@
 """Config flow for the Danalock Bluetooth integration (specs 0001, 0007,
-0010, 0021, 0026).
+0010, 0021, 0026, 0027).
 
 The flow validates the cloud login and key retrieval before creating the
 entry. Entry identity is the username, normalized with `strip().lower()`
@@ -7,7 +7,7 @@ entry. Entry identity is the username, normalized with `strip().lower()`
 only in the entry unique_id, entry data, and entry title. The login form and
 the options flow configure the optional HTTP proxy used for cloud access;
 the options flow also configures the background key refresh (period and
-jitter, in hours).
+jitter, in hours) and the optional CA certificate for verifying the lock.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from pydanalock.cloud import (
 )
 
 from custom_components.danalock_ble.const import (
+    CONF_LOCK_CA,
     CONF_PASSWORD,
     CONF_PROXY_HOST,
     CONF_PROXY_PASSWORD,
@@ -52,6 +53,10 @@ from custom_components.danalock_ble.const import (
     PENDING_TOKENS,
     option_refresh_hours,
 )
+from custom_components.danalock_ble.lock_ca import (
+    LockCaError,
+    normalized_lock_ca_options,
+)
 from custom_components.danalock_ble.proxy import (
     ProxyConfigError,
     normalized_proxy_options,
@@ -70,6 +75,7 @@ PASSWORD_SELECTOR = TextSelector(
 PROXY_PASSWORD_SELECTOR = TextSelector(
     TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="current-password")
 )
+LOCK_CA_SELECTOR = TextSelector(TextSelectorConfig(multiline=True))
 
 
 def proxy_schema_fields(
@@ -294,19 +300,24 @@ class DanalockConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class DanalockOptionsFlow(OptionsFlow):
-    """Handle key refresh and cloud proxy options (specs 0007, 0010, 0026)."""
+    """Handle key refresh, cloud proxy, and lock CA options (specs 0007,
+    0010, 0026, 0027)."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Manage the key-refresh and proxy options."""
+        """Manage the key-refresh, proxy, and lock CA options."""
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
                 proxy_options = normalized_proxy_options(user_input)
             except ProxyConfigError:
                 errors["base"] = "invalid_proxy"
-            else:
+            try:
+                ca_options = normalized_lock_ca_options(user_input)
+            except LockCaError:
+                errors[CONF_LOCK_CA] = "invalid_lock_ca"
+            if not errors:
                 return self.async_create_entry(
                     title="",
                     data={
@@ -317,6 +328,7 @@ class DanalockOptionsFlow(OptionsFlow):
                             CONF_REFRESH_JITTER_HOURS
                         ],
                         **proxy_options,
+                        **ca_options,
                     },
                 )
         options = self.config_entry.options
@@ -347,6 +359,13 @@ class DanalockOptionsFlow(OptionsFlow):
                     vol.Range(min=0, max=MAX_REFRESH_JITTER_HOURS),
                 ),
                 **proxy_schema_fields(options),
+                # A default would come back when the user clears the field.
+                vol.Optional(
+                    CONF_LOCK_CA,
+                    description={
+                        "suggested_value": (user_input or options).get(CONF_LOCK_CA)
+                    },
+                ): LOCK_CA_SELECTOR,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
