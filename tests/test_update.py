@@ -103,7 +103,9 @@ def install_stub_controls(
     """Route control construction to stubs; returns the stubs by serial."""
     stubs: dict[str, StubControl] = {}
 
-    def factory(_hass: HomeAssistant, serial: str, *_args: Any) -> StubControl:
+    def factory(
+        _hass: HomeAssistant, serial: str, *_args: Any, **_kwargs: Any
+    ) -> StubControl:
         stub = StubControl(info=info, effect=effect)
         stubs[serial] = stub
         return stub

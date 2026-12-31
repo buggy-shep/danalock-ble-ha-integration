@@ -19,6 +19,7 @@ from custom_components.danalock_ble.control import (
     LockControlError,
 )
 from pydanalock.ble import (
+    CertificateError,
     ChannelClosed,
     CommandError,
     DeviceInformation,
@@ -262,7 +263,45 @@ async def test_control_builds_facade_with_key_material(
     assert fake.serial == bytes.fromhex(SERIAL_NORMALIZED)
     assert fake.login_token == key.login_blob
     assert fake.insecure is True
+    assert fake.kwargs["trust_anchor"] is None
     assert callable(fake.transport_factory)
+
+
+async def test_trust_anchor_turns_on_verification_also_after_a_key_refresh(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rebuilt facade must not fall back to insecure TLS (spec 0027 R5)."""
+    install_fake_lock(monkeypatch)
+    control = DanalockControl(
+        hass,
+        SERIAL_NORMALIZED,
+        FakeKeyManager(make_key()),
+        make_state(),
+        trust_anchor=b"synthetic-anchor",
+    )
+    await control.set_key(make_key(blob=b"refreshed-login-blob"))
+
+    first, rebuilt = FakeLock.instances
+    assert rebuilt.login_token == b"refreshed-login-blob"
+    for facade in (first, rebuilt):
+        assert facade.kwargs["trust_anchor"] == b"synthetic-anchor"
+        assert facade.insecure is False
+
+
+async def test_failed_verification_says_the_token_was_not_sent(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The error names the cause and there is no second attempt (spec 0027 R7)."""
+    control, fake, manager = make_control(hass, monkeypatch)
+    fake.effects["unlock"] = CertificateError("certificate chain verification failed")
+
+    with pytest.raises(
+        LockControlError,
+        match="could not be verified, so the login token was not sent.*chain",
+    ):
+        await control.operate("unlock")
+    assert fake.calls == ["unlock"]
+    assert manager.refresh_calls == []
 
 
 async def test_operate_unlock_calls_facade_and_disconnects(

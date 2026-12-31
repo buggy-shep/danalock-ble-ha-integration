@@ -51,6 +51,10 @@ from pydanalock.cloud import (
 )
 from pydanalock.cloud.models import serial_with_separators
 from custom_components.danalock_ble.keymanager import DanalockKeyManager
+from custom_components.danalock_ble.lock_ca import (
+    LockCaError,
+    trust_anchor_from_options,
+)
 from custom_components.danalock_ble.proxy import ProxyConfigError, proxy_from_options
 from custom_components.danalock_ble.storage import DanalockTokenStorage
 from custom_components.danalock_ble.update import async_register_firmware_check_service
@@ -190,6 +194,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         proxy = proxy_from_options(entry.options)
     except ProxyConfigError as err:
         raise ConfigEntryError(f"Invalid HTTP proxy configuration: {err}") from err
+    try:
+        trust_anchor_from_options(entry.options)
+    except LockCaError as err:
+        raise ConfigEntryError(f"Invalid lock CA certificate: {err}") from err
 
     client = await new_cloud_client(hass, storage, proxy)
     try:
@@ -230,11 +238,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _register_devices(hass, entry, names, device_types)
 
     if keys:
+        # Read only now: the option may have changed during the cloud requests,
+        # and the update listener that would reload the entry comes later.
+        trust_anchor = trust_anchor_from_options(entry.options)
         monitor = DanalockBroadcastMonitor(hass, keys)
         monitor.start()
         entry.runtime_data.monitor = monitor
         entry.runtime_data.controls = {
-            serial: DanalockControl(hass, serial, key_manager, monitor.states[serial])
+            serial: DanalockControl(
+                hass,
+                serial,
+                key_manager,
+                monitor.states[serial],
+                trust_anchor=trust_anchor,
+            )
             for serial in keys
         }
         key_manager.bind_controls(entry.runtime_data.controls)

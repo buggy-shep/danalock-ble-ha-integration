@@ -1,5 +1,5 @@
 """Per-device lock control over the pydanalock.ble stack (specs 0006, 0007,
-0008, 0009, 0010).
+0008, 0009, 0010, 0027).
 
 One `DanalockControl` per device serial owns the `DanalockLock` facade
 (RPD+TLS+AFI session on demand) and resolves the BLE transport through Home
@@ -27,6 +27,7 @@ from homeassistant.exceptions import HomeAssistantError
 from custom_components.danalock_ble.broadcast import DanalockDeviceState
 from custom_components.danalock_ble.const import BLE_CONNECT_TIMEOUT
 from pydanalock.ble import (
+    CertificateError,
     ChannelClosed,
     CommandError,
     DanalockLock,
@@ -93,16 +94,28 @@ class DanalockControl:
         serial: str,
         key_manager: DanalockKeyManager,
         state: DanalockDeviceState,
+        *,
+        trust_anchor: bytes | None = None,
     ) -> None:
         self._hass = hass
         self._serial = serial
         self._state = state
         self._key_manager = key_manager
-        self._lock = DanalockLock(
+        self._trust_anchor = trust_anchor
+        self._lock = self._build_lock(key_manager.key(serial))
+
+    def _build_lock(self, key: DeviceKey) -> DanalockLock:
+        """The facade for one login token (spec 0027 R5/R6).
+
+        With a trust anchor the library verifies the issuer of the lock's
+        certificate before the login; without one only the serial is checked.
+        """
+        return DanalockLock(
             "",
-            serial=bytes.fromhex(serial),
-            login_token=key_manager.key(serial).login_blob,
-            insecure=True,
+            serial=bytes.fromhex(self._serial),
+            login_token=key.login_blob,
+            trust_anchor=self._trust_anchor,
+            insecure=self._trust_anchor is None,
             transport_factory=self._transport_factory,
         )
 
@@ -235,13 +248,7 @@ class DanalockControl:
         state are kept.
         """
         await self._lock.disconnect()
-        self._lock = DanalockLock(
-            "",
-            serial=bytes.fromhex(self._serial),
-            login_token=key.login_blob,
-            insecure=True,
-            transport_factory=self._transport_factory,
-        )
+        self._lock = self._build_lock(key)
 
     async def disconnect(self) -> None:
         """Disconnect the facade session if one is open (idempotent)."""
@@ -321,6 +328,11 @@ class DanalockControl:
 
     def _transport_error(self, err: Exception) -> LockControlError:
         """Map a transport/TLS failure to a HomeAssistantError (0006 R5)."""
+        if isinstance(err, CertificateError):
+            return LockControlError(
+                "The lock could not be verified, so the login token was not "
+                f"sent: {err}"
+            )
         if isinstance(err, TlsSessionError):
             return LockControlError(
                 f"Failed to establish a secure session with the lock: {err}"

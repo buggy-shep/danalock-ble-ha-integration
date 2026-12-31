@@ -167,8 +167,8 @@ created only after the keys have been obtained.
 
 ### Options
 
-Open the integration's *Configure* dialog to manage the cloud connection and
-the background key refresh:
+Open the integration's *Configure* dialog to manage the cloud connection, the
+background key refresh, and the verification of the lock:
 
 | Option | Default | Range | Description |
 |---|---|---|---|
@@ -176,6 +176,7 @@ the background key refresh:
 | `proxy_port` | 8080 | 1–65535 | TCP port of the HTTP proxy. |
 | `proxy_username` | empty | — | Username for HTTP Basic proxy authentication. Empty means no authentication. |
 | `proxy_password` | empty | — | Password for HTTP Basic proxy authentication. Stored in the config entry options. |
+| `lock_ca_certificate` | empty | one certificate | CA certificate that issued the lock's certificate, as PEM or base64. Turns on the verification described in [Security](#security). Empty turns it off. |
 | `refresh_period_hours` | 12 | 0–720 | Interval between background key refreshes, in hours. `0` disables the background refresh. |
 | `refresh_jitter_hours` | 6 | 0–24 | Random delay of up to this many hours added to each interval. `0` disables the jitter. |
 
@@ -355,14 +356,20 @@ entities:
 
 ## Security
 
-> **Security notice.** The BLE session to the lock currently runs in insecure
-> mode, without certificate-chain verification. Verifying the chain would
-> require shipping the lock's certificate/CA inside this public repository,
-> which we consider a bad idea (it is secret device material). The identity of
-> the lock is still checked against its serial number, but an attacker
-> positioned between Home Assistant and the lock could impersonate the lock
-> and capture the session login token. Use the control features only on radio
-> environments you trust.
+> **Security notice.** By default the BLE session to the lock checks the serial
+> number in the lock's certificate but not who issued that certificate. An
+> attacker positioned between Home Assistant and the lock could impersonate the
+> lock and capture the session login token. Without the setting below, use the
+> control features only on radio environments you trust.
+
+To close this gap, paste the CA certificate that issued your lock's certificate
+into the **CA certificate of the lock** option. Every session then verifies the
+lock before the login token is sent. If the verification fails, the command
+fails and the token stays in Home Assistant; there is no fallback to an
+unverified session.
+
+The option applies to all locks of the account. This project does not ship or
+provide a CA certificate.
 
 ## Roadmap
 
